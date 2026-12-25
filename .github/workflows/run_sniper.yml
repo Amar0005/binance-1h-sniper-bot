@@ -5,11 +5,11 @@ on:
     branches: [master]
   workflow_dispatch:
   schedule:
-    - cron: "0 * * * *"
+    - cron: "0 */5 * * *"
 
 concurrency:
   group: binance-1h-sniper-bot
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   run-sniper:

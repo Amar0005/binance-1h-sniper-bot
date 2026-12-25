@@ -404,6 +404,13 @@ def main() -> None:
                 break
             if args.max_minutes > 0 and (time.time() - start_wall) >= args.max_minutes * 60.0:
                 print(f"Reached --max-minutes={args.max_minutes:.0f}. Exiting cleanly for next shift.")
+                send_telegram(
+                    f"🔄 <b>1h Sniper Shift Complete</b>\n"
+                    f"• Score this shift: <b>{wins}W/{losses}L</b> | Equity: <b>${equity:.2f}</b>\n"
+                    f"• Next 5h shift starting automatically.",
+                    tg_token,
+                    tg_chat_id,
+                )
                 break
 
             time.sleep(300)  # Check TP/SL every 5 minutes
