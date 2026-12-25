@@ -1,11 +1,7 @@
 name: 8-Coin 1h Sniper Bot (24/7)
 
 on:
-  push:
-    branches: [master]
   workflow_dispatch:
-  schedule:
-    - cron: "0 */5 * * *"
 
 concurrency:
   group: binance-1h-sniper-bot
