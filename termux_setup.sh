@@ -5,7 +5,8 @@ echo "=== Setting up BOTH Bots (1h Sniper + 5m BTC Bot) on Android Termux ==="
 termux-wake-lock || true
 
 pkg update -y
-pkg install -y python git cmake clang make libopenblas libomp ninja python-numpy python-pandas
+pkg install -y tur-repo || true
+pkg install -y python git cmake clang make libopenblas ninja python-numpy python-pandas
 
 pip install --upgrade pip
 pip install requests lightgbm
