@@ -1,0 +1,45 @@
+name: 8-Coin 1h Sniper Bot (24/7)
+
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+  schedule:
+    - cron: "0 * * * *"
+
+concurrency:
+  group: binance-1h-sniper-bot
+  cancel-in-progress: false
+
+jobs:
+  run-sniper:
+    runs-on: ubuntu-latest
+    timeout-minutes: 310
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run 8-Coin 1h Sniper Bot (5-hour shift)
+        env:
+          BINANCE_TESTNET_KEY: ${{ secrets.BINANCE_TESTNET_KEY }}
+          BINANCE_TESTNET_SECRET: ${{ secrets.BINANCE_TESTNET_SECRET }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python -u sniper_1h_bot.py --mode testnet --start-balance 500 --max-minutes 290
+
+      - name: Upload sniper trade logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sniper-1h-logs-${{ github.run_number }}
+          path: artifacts/sniper_1h/*.csv
+          if-no-files-found: ignore
