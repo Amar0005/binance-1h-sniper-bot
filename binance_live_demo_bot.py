@@ -65,6 +65,22 @@ def send_telegram(text: str, token: str, chat_id: str) -> None:
         print(f"  [Telegram Error]: {exc}")
 
 
+_LAST_ERR_SENT: dict[str, float] = {}
+
+
+def alert_error(title: str, exc_or_msg, token: str, chat_id: str, cooldown_sec: int = 300) -> None:
+    msg = str(exc_or_msg)
+    print(f"  [ERROR] {title}: {msg}")
+    if not token or not chat_id:
+        return
+    now = time.time()
+    if now - _LAST_ERR_SENT.get(title, 0.0) < cooldown_sec:
+        return
+    _LAST_ERR_SENT[title] = now
+    safe_msg = msg.replace("<", "&lt;").replace(">", "&gt;")[:350]
+    send_telegram(f"⚠️ <b>{title}</b>\n<code>{safe_msg}</code>", token, chat_id)
+
+
 def play_beep(signal: str) -> None:
     if winsound is None:
         return
@@ -322,7 +338,7 @@ def main() -> None:
                             api_secret,
                         )
                     except Exception as exc:
-                        print(f"  [Testnet Close Error]: {exc}")
+                        alert_error(f"5m Bot Close Order Error ({args.symbol})", exc, tg_token, tg_chat_id)
 
                 if won:
                     wins += 1
@@ -399,31 +415,32 @@ def main() -> None:
                         )
                         order_id = str(res.get("orderId", "TESTNET"))
                     except Exception as exc:
-                        print(f"  [Testnet Order Error]: {exc}")
+                        alert_error(f"5m Bot Entry Order Error ({args.symbol} {signal})", exc, tg_token, tg_chat_id)
                         order_id = "ERROR"
 
-                open_trade = {
-                    "entry_time_utc": cur_dt,
-                    "signal": signal,
-                    "confidence": conf,
-                    "entry_price": cur_close,
-                    "order_id": order_id,
-                }
-                play_beep(signal)
-                print(
-                    f"[{cur_dt} UTC] Close={cur_close:.2f} | UpProb={up_prob*100:.2f}% | "
-                    f"Conf={conf*100:.2f}% -> *** AUTO-ENTER {signal} *** (Order={order_id})"
-                )
-                arrow = "🟢 ▲ LONG (UP)" if signal == "UP" else "🔴 ▼ SHORT (DOWN)"
-                send_telegram(
-                    f"{arrow}\n"
-                    f"• Pair: <code>{args.symbol} [5m]</code>\n"
-                    f"• Entry Price: <b>${cur_close:,.2f}</b>\n"
-                    f"• Confidence: <b>{conf*100:.2f}%</b> (UpProb={up_prob*100:.1f}%)\n"
-                    f"• Order ID: <code>{order_id}</code>",
-                    tg_token,
-                    tg_chat_id,
-                )
+                if order_id != "ERROR":
+                    open_trade = {
+                        "entry_time_utc": cur_dt,
+                        "signal": signal,
+                        "confidence": conf,
+                        "entry_price": cur_close,
+                        "order_id": order_id,
+                    }
+                    play_beep(signal)
+                    print(
+                        f"[{cur_dt} UTC] Close={cur_close:.2f} | UpProb={up_prob*100:.2f}% | "
+                        f"Conf={conf*100:.2f}% -> *** AUTO-ENTER {signal} *** (Order={order_id})"
+                    )
+                    arrow = "🟢 ▲ LONG (UP)" if signal == "UP" else "🔴 ▼ SHORT (DOWN)"
+                    send_telegram(
+                        f"{arrow}\n"
+                        f"• Pair: <code>{args.symbol} [5m]</code>\n"
+                        f"• Entry Price: <b>${cur_close:,.2f}</b>\n"
+                        f"• Confidence: <b>{conf*100:.2f}%</b> (UpProb={up_prob*100:.1f}%)\n"
+                        f"• Order ID: <code>{order_id}</code>",
+                        tg_token,
+                        tg_chat_id,
+                    )
             else:
                 action = "SKIP"
                 print(
@@ -467,10 +484,7 @@ def main() -> None:
             print("\nBot stopped by user.")
             break
         except Exception as exc:
-            print(f"[Error] {exc}. Retrying in 10s...")
-            if not error_reported and tg_token and tg_chat_id:
-                error_reported = True
-                send_telegram(f"⚠️ <b>Bot Error</b>\n<code>{str(exc)[:300]}</code>", tg_token, tg_chat_id)
+            alert_error("5m Bot Runtime Error", exc, tg_token, tg_chat_id)
             if args.once:
                 break
             if args.max_minutes > 0 and (time.time() - start_wall_time) >= args.max_minutes * 60.0 and open_trade is None:

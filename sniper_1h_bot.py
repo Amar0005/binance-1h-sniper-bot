@@ -62,6 +62,58 @@ def send_telegram(text: str, token: str, chat_id: str) -> None:
         print(f"  [Telegram Error]: {exc}")
 
 
+_LAST_ERR_SENT: dict[str, float] = {}
+
+
+def alert_error(title: str, exc_or_msg, token: str, chat_id: str, cooldown_sec: int = 300) -> None:
+    msg = str(exc_or_msg)
+    print(f"  [ERROR] {title}: {msg}")
+    if not token or not chat_id:
+        return
+    now = time.time()
+    if now - _LAST_ERR_SENT.get(title, 0.0) < cooldown_sec:
+        return
+    _LAST_ERR_SENT[title] = now
+    safe_msg = msg.replace("<", "&lt;").replace(">", "&gt;")[:350]
+    send_telegram(f"⚠️ <b>{title}</b>\n<code>{safe_msg}</code>", token, chat_id)
+
+
+def load_state(state_path: Path, default_balance: float) -> tuple[float, float, int, int, dict]:
+    if not state_path.exists():
+        return default_balance, default_balance, 0, 0, {}
+    try:
+        data = json.loads(state_path.read_text(encoding="utf-8"))
+        return (
+            float(data.get("equity", default_balance)),
+            float(data.get("peak_equity", default_balance)),
+            int(data.get("wins", 0)),
+            int(data.get("losses", 0)),
+            dict(data.get("open_trades", {})),
+        )
+    except Exception as exc:
+        print(f"[WARNING] Could not load state ({exc}); starting fresh.")
+        return default_balance, default_balance, 0, 0, {}
+
+
+def save_state(state_path: Path, equity: float, peak_equity: float, wins: int, losses: int, open_trades: dict) -> None:
+    try:
+        state_path.write_text(
+            json.dumps(
+                {
+                    "equity": round(equity, 4),
+                    "peak_equity": round(peak_equity, 4),
+                    "wins": wins,
+                    "losses": losses,
+                    "open_trades": open_trades,
+                },
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
+    except Exception as exc:
+        print(f"[WARNING] Could not save state: {exc}")
+
+
 def testnet_signed_request(method: str, path: str, params: dict, api_key: str, api_secret: str):
     params = dict(params)
     params["timestamp"] = int(time.time() * 1000)
@@ -187,13 +239,11 @@ def main() -> None:
                 ]
             )
 
-    equity = args.start_balance
-    peak_equity = args.start_balance
-    wins = 0
-    losses = 0
-    open_trades: dict[str, dict] = {}
+    state_path = log_dir / "sniper_state.json"
+    equity, peak_equity, wins, losses, open_trades = load_state(state_path, args.start_balance)
     last_scanned_hour = 0
-    error_reported = False
+    if open_trades:
+        print(f"[State Restored] Equity=${equity:.2f} | {wins}W/{losses}L | Open Trades={list(open_trades.keys())}")
 
     print("=" * 84)
     print(f"8-COIN 1h SNIPER BOT STARTED | Mode={active_mode.upper()} | ATR>={min_atr*100:.1f}% | Conf>={min_conf*100:.0f}%")
@@ -259,7 +309,7 @@ def main() -> None:
                                 api_secret,
                             )
                         except Exception as exc:
-                            print(f"  [Testnet Close Error {sym}]: {exc}")
+                            alert_error(f"Sniper Close Order Error ({sym})", exc, tg_token, tg_chat_id)
 
                     if net_r > 0:
                         wins += 1
@@ -293,6 +343,7 @@ def main() -> None:
                         tg_chat_id,
                     )
                     del open_trades[sym]
+                    save_state(state_path, equity, peak_equity, wins, losses, open_trades)
 
             # 2. Scan all 8 coins once per new closed 1h candle
             btc_df = fetch_closed_1h("BTCUSDT", limit=260)
@@ -351,8 +402,8 @@ def main() -> None:
                                 )
                                 order_id = str(res.get("orderId", "TESTNET"))
                             except Exception as exc:
-                                print(f"  [Testnet Entry Error {sym}]: {exc}")
-                                order_id = "ERROR"
+                                alert_error(f"Sniper Entry Order Error ({sym} {best_side})", exc, tg_token, tg_chat_id)
+                                continue
 
                         open_trades[sym] = {
                             "entry_ts": now_ts,
@@ -367,6 +418,7 @@ def main() -> None:
                             "qty": qty,
                             "order_id": order_id,
                         }
+                        save_state(state_path, equity, peak_equity, wins, losses, open_trades)
                         arrow = "🟢 ▲ LONG" if best_side == "LONG" else "🔴 ▼ SHORT"
                         print(
                             f"[{cur_dt}] *** SNIPER ENTRY: {sym} {best_side} *** | Price={cur_close:.4f} | "
@@ -419,10 +471,7 @@ def main() -> None:
             print("\nSniper bot stopped by user.")
             break
         except Exception as exc:
-            print(f"[Error] {exc}. Retrying in 30s...")
-            if not error_reported:
-                error_reported = True
-                send_telegram(f"⚠️ <b>1h Sniper Error</b>\n<code>{str(exc)[:300]}</code>", tg_token, tg_chat_id)
+            alert_error("1h Sniper Runtime Error", exc, tg_token, tg_chat_id)
             if args.once:
                 break
             time.sleep(30)
